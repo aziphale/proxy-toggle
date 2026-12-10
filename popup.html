@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <title>Proxy Toggle</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, system-ui, 'PingFang SC', 'Segoe UI', sans-serif;
+      width: 280px;
+      background: #f5f5f5;
+      color: #333;
+      overflow: hidden;
+    }
+
+    /* ── Main view ── */
+    .main-view { padding: 16px; }
+    .main-view.hide { display: none; }
+
+    /* Pill toggle */
+    .pill {
+      display: flex;
+      align-items: center;
+      height: 56px;
+      border-radius: 28px;
+      background: #e8e8e8;
+      position: relative;
+      cursor: pointer;
+      user-select: none;
+      overflow: hidden;
+    }
+    .pill .slider {
+      position: absolute;
+      top: 4px;
+      width: calc(50% - 4px);
+      height: 48px;
+      border-radius: 24px;
+      background: #fff;
+      box-shadow: 0 2px 8px rgba(0,0,0,.12);
+      transition: left .3s cubic-bezier(.4,0,.2,1), background .3s;
+      left: 4px;
+    }
+    .pill.on .slider {
+      left: calc(50%);
+      background: #222;
+    }
+    .pill-side {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      position: relative;
+      z-index: 1;
+      transition: color .3s;
+    }
+    .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      transition: background .3s;
+    }
+    /* OFF (default) */
+    .pill .side-off  { color: #333; }
+    .pill .side-on   { color: #aaa; }
+    .pill .dot-off   { background: #aaa; }
+    .pill .dot-on    { background: #ccc; }
+    /* ON */
+    .pill.on  .side-off  { color: #aaa; }
+    .pill.on  .side-on   { color: #fff; }
+    .pill.on  .dot-off   { background: #ccc; }
+    .pill.on  .dot-on    { background: #fff; }
+
+    /* Error flash */
+    .pill.error { animation: shake .4s; }
+    .pill.error .slider { background: #e53935 !important; }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-4px); }
+      40%, 80% { transform: translateX(4px); }
+    }
+
+    /* Edit button */
+    .edit-btn {
+      display: block;
+      width: 100%;
+      margin-top: 12px;
+      padding: 10px;
+      font-size: 14px;
+      font-weight: 500;
+      color: #fff;
+      background: #222;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background .15s;
+    }
+    .edit-btn:hover { background: #444; }
+
+    /* Transient feedback overlay on the pill (long-press bypass) */
+    .pill-toast {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 14px;
+      border-radius: 28px;
+      background: #222;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      text-align: center;
+      z-index: 3;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill-toast.show { opacity: 1; }
+
+    /* ── Edit view (inline, replaces main) ── */
+    .edit-view {
+      display: none;
+      padding: 16px;
+    }
+    .edit-view.show { display: block; }
+    /* Bypass editor: flex column so the chip box fills to match the config view height */
+    #bypassView.show { display: flex; flex-direction: column; }
+    .edit-view h3 {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+    .field { margin-bottom: 10px; }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: #888;
+      margin-bottom: 3px;
+    }
+    .field textarea,
+    .field input, .field select {
+      width: 100%;
+      padding: 7px 10px;
+      font-size: 13px;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      outline: none;
+      font-family: inherit;
+      transition: border-color .15s;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus { border-color: #222; }
+    .field textarea { resize: vertical; font-family: inherit; }
+    .row { display: flex; gap: 8px; }
+    .row .field { flex: 1; }
+    .row .field.port { max-width: 80px; }
+    .err { font-size: 12px; color: #f44336; min-height: 0; margin-top: 0; }
+    .err:not(:empty) { margin-top: 6px; }
+    .modal-btns {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .modal-btns button {
+      padding: 7px 16px;
+      font-size: 13px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background .15s;
+    }
+    .btn-cancel { background: #f5f5f5; border: 1px solid #ddd; color: #666; }
+    .btn-cancel:hover { background: #ebebeb; }
+    .btn-save   { background: #222; border: 1px solid #222; color: #fff; }
+    .btn-save:hover { background: #444; }
+
+    /* Bypass-list summary button (config form) — count + chip preview */
+    .bypass-btn {
+      width: 100%;
+      padding: 9px 11px;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      cursor: pointer;
+      font-family: inherit;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color .15s;
+    }
+    .bypass-btn:hover { border-color: #bbb; }
+    .bypass-head { display: flex; align-items: center; justify-content: space-between; }
+    .bypass-title { font-size: 13px; color: #888; }
+    .bypass-count { font-size: 12px; color: #9a9aa0; }
+    .bypass-count::after { content: ' ›'; color: #c0c0c5; }
+    .bypass-preview { display: flex; flex-wrap: wrap; gap: 6px; }
+    .mini-chip {
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      background: #ececef;
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 12px;
+      font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+      color: #3a3a40;
+    }
+    .mini-chip.more { color: #8a8a90; }
+    .mini-chip.empty { background: transparent; color: #b0b0b5; padding-left: 0; font-family: inherit; }
+
+    /* Chip editor (bypass view) */
+    .bypass-hint { font-size: 12px; color: #9a9aa0; margin: -8px 0 12px; }
+    .chip-box {
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 10px;
+      padding: 9px;
+      flex: 1;            /* fill the height set on #bypassView */
+      min-height: 120px;  /* floor when the config view is short */
+      overflow-y: auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-content: flex-start;
+      cursor: text;
+    }
+    .chip-box:focus-within { border-color: #222; }
+    /* Custom scrollbar: track kept clear of the rounded corners so the border
+       stays continuous; slim inset thumb. */
+    .chip-box::-webkit-scrollbar { width: 12px; }
+    .chip-box::-webkit-scrollbar-track { background: transparent; margin: 10px 0; }
+    .chip-box::-webkit-scrollbar-thumb {
+      background: #d2d2d7;
+      border-radius: 10px;
+      border: 3px solid #fff;
+      background-clip: content-box;
+    }
+    .chip-box::-webkit-scrollbar-thumb:hover { background: #bcbcc2; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      background: #f0f0f3;
+      border: 1px solid #e3e3e8;
+      border-radius: 8px;
+      padding: 5px 7px 5px 10px;
+      font-size: 13px;
+      font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+      color: #1c1c1e;
+    }
+    .chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chip-x {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px; height: 16px;
+      border-radius: 5px;
+      color: #9a9aa0;
+      font-size: 15px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .chip-x:hover { background: #e2e2e6; color: #555; }
+    .chip-input {
+      flex: 1;
+      min-width: 80px;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 13px;
+      font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+      color: #1c1c1e;
+    }
+    .common-label { font-size: 11.5px; color: #a0a0a6; margin: 14px 0 7px; }
+    .common-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .common-chip {
+      border: 1px dashed #cfcfd5;
+      color: #6e6e75;
+      border-radius: 7px;
+      padding: 4px 9px;
+      font-size: 12px;
+      font-family: ui-monospace, Menlo, monospace;
+      background: transparent;
+      cursor: pointer;
+      transition: border-color .15s, color .15s;
+    }
+    .common-chip:hover { border-color: #999; color: #333; }
+  </style>
+</head>
+<body>
+
+  <div class="main-view">
+    <div class="pill" id="toggleBar" data-i18n-title="pillHint">
+      <div class="slider"></div>
+      <div class="pill-side side-off">
+        <span class="dot dot-off"></span>
+        <span data-i18n="directMode"></span>
+      </div>
+      <div class="pill-side side-on">
+        <span data-i18n="proxyOn"></span>
+        <span class="dot dot-on"></span>
+      </div>
+      <div class="pill-toast" id="pillToast"></div>
+    </div>
+
+    <button class="edit-btn" id="editBtn" data-i18n="editProxy"></button>
+  </div>
+
+  <!-- Edit view (inline, replaces main) -->
+  <div class="edit-view" id="editView">
+    <h3 data-i18n="editTitle"></h3>
+    <div class="field">
+      <label data-i18n="labelName"></label>
+      <input id="editName" type="text" data-i18n-ph="phName" spellcheck="false" />
+    </div>
+    <div class="field">
+      <label data-i18n="labelScheme"></label>
+      <select id="editScheme">
+        <option value="http">HTTP</option>
+        <option value="https">HTTPS</option>
+        <option value="socks5">SOCKS5</option>
+        <option value="socks4">SOCKS4</option>
+      </select>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label data-i18n="labelHost"></label>
+        <input id="editHost" type="text" placeholder="192.168.1.100" spellcheck="false" />
+      </div>
+      <div class="field port">
+        <label data-i18n="labelPort"></label>
+        <input id="editPort" type="text" placeholder="8080" />
+      </div>
+    </div>
+    <div class="field">
+      <label data-i18n="labelUser"></label>
+      <input id="eUser" type="text" autocomplete="off" spellcheck="false" />
+    </div>
+    <div class="field">
+      <label data-i18n="labelPass"></label>
+      <input id="ePass" type="password" autocomplete="off" />
+    </div>
+    <div class="field">
+      <button type="button" class="bypass-btn" id="bypassBtn">
+        <span class="bypass-head">
+          <span class="bypass-title" data-i18n="labelBypassShort"></span>
+          <span class="bypass-count" id="bypassCount"></span>
+        </span>
+        <span class="bypass-preview" id="bypassPreview"></span>
+      </button>
+      <textarea id="editBypass" style="display:none"></textarea>
+    </div>
+    <div class="err" id="editErr"></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" id="btnCancel" data-i18n="btnCancel"></button>
+      <button class="btn-save" id="btnSave" data-i18n="btnSave"></button>
+    </div>
+  </div>
+
+  <!-- Bypass-list chip editor (inline, replaces the config view) -->
+  <div class="edit-view" id="bypassView">
+    <h3 data-i18n="bypassTitle"></h3>
+    <div class="bypass-hint" data-i18n="bypassHint"></div>
+    <div class="chip-box" id="chipBox">
+      <input class="chip-input" id="chipInput" data-i18n-ph="phChip" spellcheck="false" autocomplete="off" />
+    </div>
+    <div class="common-label" data-i18n="commonAddr"></div>
+    <div class="common-list" id="commonList"></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" id="bypassCancel" data-i18n="btnCancel"></button>
+      <button class="btn-save" id="bypassDone" data-i18n="btnDone"></button>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

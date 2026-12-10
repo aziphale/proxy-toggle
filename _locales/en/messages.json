@@ -1,0 +1,39 @@
+{
+  "extName": { "message": "Proxy Toggle" },
+  "extDescription": { "message": "A minimal proxy extension — configure address and toggle on/off in one click" },
+
+  "directMode": { "message": "Direct" },
+  "proxyOn": { "message": "Proxy On" },
+  "editProxy": { "message": "Edit Proxy" },
+
+  "pillHint": { "message": "Long-press to bypass the current site" },
+  "siteAdded": { "message": "This site now bypasses the proxy" },
+  "siteRemoved": { "message": "This site goes through the proxy again" },
+  "siteNoHost": { "message": "This page can't be bypassed" },
+
+  "editTitle": { "message": "Edit Proxy Config" },
+  "labelName": { "message": "Proxy Name" },
+  "labelScheme": { "message": "Protocol" },
+  "labelHost": { "message": "Host" },
+  "labelPort": { "message": "Port" },
+  "labelUser": { "message": "Username (optional)" },
+  "labelPass": { "message": "Password (optional)" },
+  "labelBypassShort": { "message": "Bypass list" },
+  "bypassTitle": { "message": "Edit Bypass List" },
+  "bypassHint": { "message": "Enter to add, × to remove, auto-dedupe" },
+  "bypassCount": { "message": "$1", "placeholders": { "1": { "content": "$1" } } },
+  "bypassEmpty": { "message": "None" },
+  "commonAddr": { "message": "Common addresses" },
+  "phChip": { "message": "Add address…" },
+  "btnCancel": { "message": "Cancel" },
+  "btnSave": { "message": "Save" },
+  "btnDone": { "message": "Done" },
+
+  "phName": { "message": "My Proxy" },
+
+  "errHostRequired": { "message": "Host is required" },
+  "errPortInvalid": { "message": "Invalid port number" },
+  "errPortRange": { "message": "Port range: 1–65535" },
+  "errSetFailed": { "message": "Proxy setup failed: $1", "placeholders": { "1": { "content": "$1" } } },
+  "errUnknown": { "message": "Unknown error" }
+}

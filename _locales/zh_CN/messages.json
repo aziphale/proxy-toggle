@@ -1,0 +1,39 @@
+{
+  "extName": { "message": "Proxy Toggle" },
+  "extDescription": { "message": "一款极简的代理扩展 — 配置代理地址并一键开关" },
+
+  "directMode": { "message": "直连模式" },
+  "proxyOn": { "message": "代理已开启" },
+  "editProxy": { "message": "编辑代理信息" },
+
+  "pillHint": { "message": "长按可将当前网站加入不代理" },
+  "siteAdded": { "message": "该网站已不代理" },
+  "siteRemoved": { "message": "该网站恢复代理" },
+  "siteNoHost": { "message": "当前页面无法加入" },
+
+  "editTitle": { "message": "编辑代理配置" },
+  "labelName": { "message": "代理名称" },
+  "labelScheme": { "message": "协议类型" },
+  "labelHost": { "message": "主机地址" },
+  "labelPort": { "message": "端口" },
+  "labelUser": { "message": "用户名（可选）" },
+  "labelPass": { "message": "密码（可选）" },
+  "labelBypassShort": { "message": "不代理的地址" },
+  "bypassTitle": { "message": "编辑不代理地址" },
+  "bypassHint": { "message": "回车添加，× 删除，自动去重" },
+  "bypassCount": { "message": "$1 条", "placeholders": { "1": { "content": "$1" } } },
+  "bypassEmpty": { "message": "暂无" },
+  "commonAddr": { "message": "常用地址" },
+  "phChip": { "message": "添加地址…" },
+  "btnCancel": { "message": "取消" },
+  "btnSave": { "message": "保存" },
+  "btnDone": { "message": "完成" },
+
+  "phName": { "message": "公司代理" },
+
+  "errHostRequired": { "message": "请输入主机地址" },
+  "errPortInvalid": { "message": "请输入合法的端口号" },
+  "errPortRange": { "message": "端口范围 1–65535" },
+  "errSetFailed": { "message": "代理设置失败：$1", "placeholders": { "1": { "content": "$1" } } },
+  "errUnknown": { "message": "未知错误" }
+}
