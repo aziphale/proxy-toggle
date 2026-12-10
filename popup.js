@@ -1,319 +1,509 @@
+const Shared = ProxyToggleShared;
+
+const urlParams = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
+const isStandaloneBypass = urlParams.get('standalone') === 'bypass';
+if (isStandaloneBypass && document.body && document.body.classList) {
+  document.body.classList.add('standalone-bypass');
+}
+
 // ── i18n ──
+if (chrome.i18n && typeof chrome.i18n.getUILanguage === 'function') {
+  document.documentElement.lang = chrome.i18n.getUILanguage() || 'en';
+}
 const t = (key, ...subs) => chrome.i18n.getMessage(key, subs) || key;
-document.querySelectorAll('[data-i18n]').forEach(el => {
+document.querySelectorAll('[data-i18n]').forEach((el) => {
   el.textContent = t(el.dataset.i18n);
 });
-document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+document.querySelectorAll('[data-i18n-ph]').forEach((el) => {
   el.placeholder = t(el.dataset.i18nPh);
 });
-document.querySelectorAll('[data-i18n-title]').forEach(el => {
+document.querySelectorAll('[data-i18n-title]').forEach((el) => {
   el.title = t(el.dataset.i18nTitle);
 });
+document.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
+  el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
+});
 
-const toggleBar   = document.getElementById('toggleBar');
-const editBtn     = document.getElementById('editBtn');
-const modalOverlay = document.getElementById('editView');
-const mainView    = document.querySelector('.main-view');
-const editNameEl  = document.getElementById('editName');
-const editScheme  = document.getElementById('editScheme');
-const editHost    = document.getElementById('editHost');
-const editPort    = document.getElementById('editPort');
-const editUser    = document.getElementById('eUser');
-const editPass    = document.getElementById('ePass');
-const editBypass  = document.getElementById('editBypass');
-const editStatus  = document.getElementById('editErr');
-const btnCancel   = document.getElementById('btnCancel');
-const btnSave     = document.getElementById('btnSave');
-const pillToast   = document.getElementById('pillToast');
+const toggleBar     = document.getElementById('toggleBar');
+const editBtn       = document.getElementById('editBtn');
+const modalOverlay  = document.getElementById('editView');
+const mainView      = document.querySelector('.main-view');
+const editScheme    = document.getElementById('editScheme');
+const editHost      = document.getElementById('editHost');
+const editPort      = document.getElementById('editPort');
+const editUser      = document.getElementById('eUser');
+const editPass      = document.getElementById('ePass');
+const editStatus    = document.getElementById('editErr');
+const btnCancel     = document.getElementById('btnCancel');
+const btnDone       = document.getElementById('btnDone');
+const pillToast     = document.getElementById('pillToast');
+const pillToastText = document.getElementById('pillToastText');
 const bypassBtn     = document.getElementById('bypassBtn');
 const bypassView    = document.getElementById('bypassView');
+const bypassStatus  = document.getElementById('bypassErr');
 const bypassCancel  = document.getElementById('bypassCancel');
-const bypassDone    = document.getElementById('bypassDone');
+const bypassSave    = document.getElementById('bypassSave');
 const bypassCountEl = document.getElementById('bypassCount');
 const bypassPreview = document.getElementById('bypassPreview');
-const chipBox       = document.getElementById('chipBox');
-const chipInput     = document.getElementById('chipInput');
-const commonList    = document.getElementById('commonList');
+const chipBox         = document.getElementById('chipBox');
+const chipInput       = document.getElementById('chipInput');
+const bypassImport    = document.getElementById('bypassImport');
+const bypassClear     = document.getElementById('bypassClear');
+const bypassFileInput = document.getElementById('bypassFileInput');
+const commonDropdown  = document.getElementById('commonDropdown');
+const commonToggle    = document.getElementById('commonToggle');
+const commonMenu      = document.getElementById('commonMenu');
+const commonMeta      = document.getElementById('commonMeta');
 
-const DEFAULT_BYPASS = 'localhost\n127.0.0.1\n[::1]';
-let currentState = { name: '', host: '', port: '', scheme: 'http', user: '', pass: '', bypass: DEFAULT_BYPASS, enabled: false };
-let currentHost = ''; // hostname of the active tab (empty for non-web pages)
+const MAX_IMPORT_FILE_BYTES = 1024 * 1024;
+const BYPASS_DRAFT_SESSION_KEY = 'pendingBypassDraft';
+
+let currentState = { host: '', port: '', scheme: 'http', user: '', pass: '', bypass: '', enabled: false };
+let draftBypass = '';
+let currentHost = '';
+let isInitialized = false;
+let isBusy = false;
+let editSessionId = 0;
+let bypassSessionId = 0;
+
+let bypassStatusTimer = null;
+function setBypassStatus(msg, { isInfo = false } = {}) {
+  if (bypassStatusTimer) {
+    clearTimeout(bypassStatusTimer);
+    bypassStatusTimer = null;
+  }
+  bypassStatus.classList.toggle('is-info', Boolean(msg && isInfo));
+  bypassStatus.textContent = msg || '';
+  if (msg && isInfo) {
+    bypassStatusTimer = setTimeout(() => {
+      bypassStatus.classList.remove('is-info');
+      bypassStatus.textContent = '';
+      bypassStatusTimer = null;
+    }, 3500);
+  }
+}
+
+function sessionDraftSet(chips) {
+  return new Promise((resolve) => {
+    if (!chrome.storage || !chrome.storage.session) {
+      resolve();
+      return;
+    }
+    chrome.storage.session.set({ [BYPASS_DRAFT_SESSION_KEY]: [...chips] }, () => {
+      void chrome.runtime.lastError;
+      resolve();
+    });
+  });
+}
+
+function sessionDraftGetAndClear() {
+  return new Promise((resolve) => {
+    if (!chrome.storage || !chrome.storage.session) {
+      resolve(null);
+      return;
+    }
+    chrome.storage.session.get([BYPASS_DRAFT_SESSION_KEY], (data) => {
+      if (chrome.runtime.lastError || !data) {
+        resolve(null);
+        return;
+      }
+      const draft = data[BYPASS_DRAFT_SESSION_KEY];
+      chrome.storage.session.remove([BYPASS_DRAFT_SESSION_KEY], () => {
+        void chrome.runtime.lastError;
+        resolve(draft !== undefined ? draft : null);
+      });
+    });
+  });
+}
+
+function sendBg(message) {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage(message, (res) => {
+      if (chrome.runtime.lastError) {
+        resolve({ ok: false, errorKey: 'errUnknown', error: chrome.runtime.lastError.message });
+        return;
+      }
+      resolve(res || { ok: false, errorKey: 'errUnknown' });
+    });
+  });
+}
 
 // ── Init ──
-chrome.storage.local.get(['proxyName', 'proxyHost', 'proxyPort', 'proxyScheme', 'proxyEnabled', 'proxyUser', 'proxyPass', 'proxyBypass'], (data) => {
-  currentState.name    = data.proxyName || '';
-  currentState.host    = data.proxyHost || '';
-  currentState.port    = data.proxyPort || '';
-  currentState.scheme  = data.proxyScheme || 'http';
-  currentState.user    = data.proxyUser || '';
-  currentState.pass    = data.proxyPass || '';
-  currentState.bypass  = data.proxyBypass || DEFAULT_BYPASS;
-  currentState.enabled = !!data.proxyEnabled;
+const hostReadyPromise = new Promise((resolve) => {
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    if (!chrome.runtime.lastError && tabs && tabs[0] && tabs[0].url) {
+      currentHost = Shared.extractWebHostname(tabs[0].url);
+    }
+    resolve();
+  });
+});
 
-  // Migrate from old proxyAddress format
-  if (!currentState.host && !currentState.port) {
-    chrome.storage.local.get(['proxyAddress'], ({ proxyAddress }) => {
-      if (proxyAddress) {
-        const m = proxyAddress.match(/^([^:]+):(\d+)$/);
-        if (m) {
-          currentState.host = m[1];
-          currentState.port = m[2];
-          chrome.storage.local.set({ proxyHost: m[1], proxyPort: m[2] });
-        }
-      }
-      renderToggle();
+sendBg({ action: 'getState' }).then(async (res) => {
+  if (res && res.ok && res.config) {
+    currentState = {
+      host: res.config.host || '',
+      port: res.config.port || '',
+      scheme: res.config.scheme || 'http',
+      user: res.config.user || '',
+      pass: res.config.pass || '',
+      bypass: res.config.bypass || '',
+      enabled: Boolean(res.enabled)
+    };
+  }
+  renderToggle();
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      toggleBar.classList.remove('no-anim');
     });
-  } else {
-    renderToggle();
+  });
+  if (isStandaloneBypass) {
+    const pending = await sessionDraftGetAndClear();
+    draftBypass = Array.isArray(pending)
+      ? Shared.parseBypassList(pending).join('\n')
+      : currentState.bypass;
+    mainView.classList.add('hide');
+    modalOverlay.classList.remove('show');
+    openBypassView({ focusImport: true });
   }
+  isInitialized = true;
 });
 
-// ── Current-site bypass ──
-// Resolve the active tab's hostname (only meaningful for http/https pages).
-chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-  const url = tabs && tabs[0] && tabs[0].url;
-  if (url) {
-    try {
-      const u = new URL(url);
-      if (u.protocol === 'http:' || u.protocol === 'https:') currentHost = u.hostname;
-    } catch { /* opaque or invalid URL — leave empty */ }
-  }
-});
-
-// Split raw text into address entries on any whitespace or comma.
-function splitList(s) {
-  return s.split(/[\s,]+/).filter(Boolean);
-}
-function bypassLines() {
-  return splitList(currentState.bypass);
+function errorMessageFromRes(res) {
+  if (res && res.errorKey) return t(res.errorKey);
+  if (res && res.error) return res.error;
+  return t('errUnknown');
 }
 
-// Second-level labels that commonly sit under a country-code TLD to form a
-// two-level public suffix — "com" in com.cn, "co" in co.uk, "ne" in ne.jp, etc.
-const SLD_LABELS = new Set([
-  'com', 'net', 'org', 'edu', 'gov', 'co', 'ac', 'or', 'ne', 'go', 'me', 'sch', 'ltd', 'plc'
-]);
-
-function isIpHost(h) {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.startsWith('[') || h.includes(':');
-}
-
-// Reduce a hostname to its registrable domain (eTLD+1). Without a full public
-// suffix list, treat "<2-letter ccTLD> preceded by a common second-level label"
-// as a two-level suffix and keep three labels. This covers co.uk / com.cn /
-// ne.jp / com.ar / co.il alike, and always errs toward keeping an extra label —
-// so we never emit a bare public suffix like ".com.ar".
-function registrableDomain(host) {
-  const parts = host.split('.');
-  if (parts.length <= 2) return host;                       // example.com
-  const tld = parts[parts.length - 1];
-  const sld = parts[parts.length - 2];
-  const twoLevelSuffix = tld.length === 2 && SLD_LABELS.has(sld);
-  return parts.slice(twoLevelSuffix ? -3 : -2).join('.');
-}
-
-// The bypass entry representing "the whole domain" for the current site.
-// Leading-dot form matches the apex and every subdomain in Chrome's bypass rules.
-function siteEntry() {
-  if (!currentHost) return '';
-  // IPs and single-label hosts: a domain suffix is meaningless — use the literal host.
-  if (isIpHost(currentHost) || !currentHost.includes('.')) return currentHost;
-  return '.' + registrableDomain(currentHost);
-}
-
-// Show a transient message on the pill (1.3s), then fade out.
+// ── Toast & Error Feedback ──
 let toastTimer = null;
-function showToast(msg) {
-  pillToast.textContent = msg;
+function showToast(msg, { isError = false, duration = 1300 } = {}) {
+  pillToastText.textContent = msg;
+  pillToast.classList.toggle('is-error', Boolean(isError));
   pillToast.classList.add('show');
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => pillToast.classList.remove('show'), 1300);
+  toastTimer = setTimeout(() => {
+    pillToast.classList.remove('show');
+    toastTimer = null;
+  }, duration);
 }
 
-// Long-press on the pill toggles the current site in the bypass list.
-function longPressBypass() {
-  const entry = siteEntry();
-  if (!entry) { showToast(t('siteNoHost')); return; }
-  const lines = bypassLines();
-  const inList = lines.includes(entry);
-  const next = inList ? lines.filter(h => h !== entry) : [...lines, entry];
-  const nextBypass = next.join('\n');
-  const prevBypass = currentState.bypass;
-  currentState.bypass = nextBypass;
-
-  const done = () => showToast(t(inList ? 'siteRemoved' : 'siteAdded'));
-
-  if (currentState.enabled) {
-    // Re-apply so the new bypass list takes effect immediately.
-    chrome.runtime.sendMessage({
-      action: 'setProxy',
-      host: currentState.host,
-      port: parseInt(currentState.port, 10),
-      scheme: currentState.scheme,
-      bypass: nextBypass
-    }, (res) => {
-      if (res && res.ok) {
-        chrome.storage.local.set({ proxyBypass: nextBypass });
-        done();
-      } else {
-        currentState.bypass = prevBypass; // rollback
-        showToast(t('errUnknown'));
-      }
-    });
-  } else {
-    chrome.storage.local.set({ proxyBypass: nextBypass });
-    done();
+let errorTimer = null;
+function flashError(msg) {
+  if (errorTimer) clearTimeout(errorTimer);
+  toggleBar.classList.remove('error');
+  void toggleBar.offsetWidth; // force reflow so repeated errors re-trigger shake
+  toggleBar.classList.add('error');
+  errorTimer = setTimeout(() => {
+    toggleBar.classList.remove('error');
+    errorTimer = null;
+  }, 1200);
+  if (msg) {
+    showToast(msg, { isError: true, duration: 2200 });
   }
 }
 
-// ── Toggle (short press) & bypass (long press) ──
+// ── Long-press current-site bypass ──
+async function longPressBypass() {
+  if (!isInitialized || isBusy) return;
+  isBusy = true;
+  try {
+    await hostReadyPromise;
+    const entry = Shared.siteEntryFromHost(currentHost);
+    if (!entry) {
+      showToast(t('siteNoHost'));
+      return;
+    }
+    const res = await sendBg({ action: 'toggleSiteBypass', host: currentHost });
+    if (res && res.ok) {
+      if (typeof res.bypass === 'string') {
+        currentState.bypass = res.bypass;
+      }
+      showToast(t(res.added ? 'siteAdded' : 'siteRemoved'));
+    } else {
+      flashError(errorMessageFromRes(res));
+    }
+  } finally {
+    isBusy = false;
+  }
+}
+
+// ── Toggle (short press / keyboard) & bypass (long press) ──
 const LONG_PRESS_MS = 550;
 let pressTimer = null;
 let longPressed = false;
 
+function cancelPressTimer() {
+  if (pressTimer) {
+    clearTimeout(pressTimer);
+    pressTimer = null;
+  }
+}
+
+function resetPressState() {
+  cancelPressTimer();
+  longPressed = false;
+}
+
 toggleBar.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return; // primary button only — ignore right/middle click
+  if (!isInitialized || isBusy || e.button !== 0) return;
+  cancelPressTimer();
   longPressed = false;
   pressTimer = setTimeout(() => {
+    pressTimer = null;
     longPressed = true;
     longPressBypass();
   }, LONG_PRESS_MS);
 });
-function cancelPress() {
-  if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-}
-toggleBar.addEventListener('pointerup', cancelPress);
-toggleBar.addEventListener('pointerleave', cancelPress);
-toggleBar.addEventListener('pointercancel', cancelPress);
 
-toggleBar.addEventListener('click', () => {
-  if (longPressed) { longPressed = false; return; } // consume the click after a long press
+toggleBar.addEventListener('pointerup', () => {
+  cancelPressTimer();
+  if (longPressed) {
+    // Fallback reset in case browser skips firing click after pointerup
+    setTimeout(() => { longPressed = false; }, 0);
+  }
+});
+toggleBar.addEventListener('pointerleave', resetPressState);
+toggleBar.addEventListener('pointercancel', resetPressState);
+toggleBar.addEventListener('contextmenu', resetPressState);
+window.addEventListener('blur', resetPressState);
+
+async function handleToggleAction() {
+  if (!isInitialized || isBusy) return;
+
   if (currentState.enabled) {
-    chrome.runtime.sendMessage({ action: 'clearProxy' }, (res) => {
+    isBusy = true;
+    try {
+      const res = await sendBg({ action: 'clearProxy' });
       if (res && res.ok) {
         currentState.enabled = false;
         renderToggle();
       } else {
-        flashError();
+        flashError(errorMessageFromRes(res));
       }
-    });
-  } else {
-    if (!currentState.host || !currentState.port) {
-      openModal();
-      return;
+    } finally {
+      isBusy = false;
     }
-    const port = parseInt(currentState.port, 10);
-    if (port < 1 || port > 65535) {
+    return;
+  }
+
+  const v = Shared.validateProxyConfig(currentState);
+  if (!v.ok) {
+    openModal();
+    return;
+  }
+
+  isBusy = true;
+  try {
+    const res = await sendBg({ action: 'setProxy' });
+    if (res && res.ok) {
+      currentState.enabled = true;
+      renderToggle();
+    } else if (res && res.invalidConfig) {
       openModal();
-      return;
+    } else {
+      currentState.enabled = false;
+      renderToggle();
+      flashError(errorMessageFromRes(res));
     }
-    chrome.runtime.sendMessage({
-      action: 'setProxy',
-      host: currentState.host,
-      port: port,
-      scheme: currentState.scheme,
-      bypass: currentState.bypass
-    }, (res) => {
-      if (res && res.ok) {
-        currentState.enabled = true;
-        renderToggle();
-      } else {
-        flashError();
-      }
-    });
+  } finally {
+    isBusy = false;
+  }
+}
+
+toggleBar.addEventListener('click', () => {
+  if (longPressed) {
+    longPressed = false;
+    return;
+  }
+  handleToggleAction();
+});
+
+toggleBar.addEventListener('keydown', (e) => {
+  if (e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    handleToggleAction();
   }
 });
 
 // ── Edit View ──
-editBtn.addEventListener('click', openModal);
+function updateAuthFieldsForScheme(scheme) {
+  const disabled = Shared.isSocksScheme(scheme);
+  editUser.disabled = disabled;
+  editPass.disabled = disabled;
+  const ph = disabled ? t('socksAuthUnsupported') : '';
+  editUser.placeholder = ph;
+  editPass.placeholder = ph;
+}
 
-btnCancel.addEventListener('click', closeModal);
+function applyAutoParseHost() {
+  const parsed = Shared.parseProxyHostInput(editHost.value);
+  if (!parsed.ok) return false;
+  editHost.value = parsed.host;
+  if (parsed.scheme) {
+    editScheme.value = parsed.scheme;
+    updateAuthFieldsForScheme(parsed.scheme);
+  }
+  if (parsed.port) {
+    editPort.value = parsed.port;
+  }
+  return true;
+}
 
-btnSave.addEventListener('click', () => {
-  const name   = editNameEl.value.trim();
-  const scheme = editScheme.value;
-  const host   = editHost.value.trim();
-  const port   = editPort.value.trim();
+editScheme.addEventListener('change', () => {
+  updateAuthFieldsForScheme(editScheme.value);
+});
+editHost.addEventListener('paste', () => {
+  setTimeout(applyAutoParseHost, 0);
+});
+editHost.addEventListener('blur', applyAutoParseHost);
 
-  if (!host) {
-    editStatus.textContent = t('errHostRequired');
+function isSameConfig(a, b) {
+  return (
+    a.scheme === b.scheme &&
+    a.host === b.host &&
+    a.port === b.port &&
+    a.user === b.user &&
+    a.pass === b.pass &&
+    a.bypass === b.bypass
+  );
+}
+
+async function saveConfigAction() {
+  if (!isInitialized || isBusy) return;
+  applyAutoParseHost();
+
+  const v = Shared.validateProxyConfig({
+    scheme: editScheme.value,
+    host: editHost.value,
+    port: editPort.value,
+    user: editUser.value,
+    pass: editPass.value,
+    bypass: draftBypass
+  });
+
+  if (!v.ok) {
+    editStatus.textContent = t(v.errorKey);
     return;
   }
 
-  if (!port || !/^\d+$/.test(port)) {
-    editStatus.textContent = t('errPortInvalid');
-    return;
-  }
-
-  const portNum = parseInt(port, 10);
-  if (portNum < 1 || portNum > 65535) {
-    editStatus.textContent = t('errPortRange');
-    return;
-  }
-
-  const user   = editUser.value.trim();
-  const pass   = editPass.value;
-  const bypass = editBypass.value;
-
-  function commitSave() {
-    currentState.name   = name;
-    currentState.scheme = scheme;
-    currentState.host   = host;
-    currentState.port   = port;
-    currentState.user   = user;
-    currentState.pass   = pass;
-    currentState.bypass = bypass;
-    chrome.storage.local.set({
-      proxyName: name, proxyScheme: scheme,
-      proxyHost: host, proxyPort: port,
-      proxyUser: user, proxyPass: pass,
-      proxyBypass: bypass,
-      proxyAddress: `${host}:${port}`
-    });
+  editStatus.textContent = '';
+  if (isSameConfig(v.config, currentState)) {
     closeModal();
+    return;
   }
 
-  if (currentState.enabled) {
-    chrome.runtime.sendMessage({ action: 'setProxy', host, port: portNum, scheme, bypass }, (res) => {
-      if (res && res.ok) {
-        commitSave();
-      } else {
-        editStatus.textContent = t('errSetFailed', (res && res.error) || t('errUnknown'));
+  const session = editSessionId;
+  isBusy = true;
+  btnDone.disabled = true;
+
+  try {
+    const res = await sendBg({ action: 'saveConfig', ...v.config });
+    if (res && res.ok) {
+      currentState = {
+        ...(res.config || v.config),
+        enabled: Boolean(res.enabled)
+      };
+      renderToggle();
+      if (session === editSessionId) {
+        closeModal();
       }
-    });
-  } else {
-    commitSave();
+    } else {
+      if (res && typeof res.enabled === 'boolean') {
+        currentState.enabled = res.enabled;
+        renderToggle();
+      }
+      if (session === editSessionId) {
+        editStatus.textContent = t('errSetFailed', errorMessageFromRes(res));
+      }
+    }
+  } finally {
+    isBusy = false;
+    btnDone.disabled = false;
+  }
+}
+
+editBtn.addEventListener('click', () => {
+  if (!isInitialized) return;
+  openModal();
+});
+btnCancel.addEventListener('click', closeModal);
+btnDone.addEventListener('click', saveConfigAction);
+
+[editHost, editPort, editUser, editPass].forEach((input) => {
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      saveConfigAction();
+    }
+  });
+});
+
+function closeBypassView() {
+  bypassSessionId += 1;
+  setBypassStatus('');
+  setCommonMenuOpen(false);
+  if (isStandaloneBypass) {
+    if (typeof window.close === 'function') window.close();
+    return;
+  }
+  bypassView.classList.remove('show');
+  modalOverlay.classList.add('show');
+  bypassBtn.focus();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (bypassView.classList.contains('show')) {
+    e.preventDefault();
+    if (commonDropdown && commonDropdown.classList.contains('open')) {
+      setCommonMenuOpen(false);
+      commonToggle.focus();
+    } else {
+      closeBypassView();
+    }
+  } else if (modalOverlay.classList.contains('show')) {
+    e.preventDefault();
+    closeModal();
+    editBtn.focus();
   }
 });
 
 function openModal() {
-  editNameEl.value = currentState.name;
+  editSessionId += 1;
+  bypassSessionId += 1;
   editScheme.value = currentState.scheme;
   editHost.value   = currentState.host;
   editPort.value   = currentState.port;
   editUser.value   = currentState.user;
   editPass.value   = currentState.pass;
-  editBypass.value = currentState.bypass;
+  draftBypass      = currentState.bypass;
+  updateAuthFieldsForScheme(currentState.scheme);
   renderBypassBtn();
   editStatus.textContent = '';
+  setBypassStatus('');
+  setCommonMenuOpen(false);
   bypassView.classList.remove('show');
   mainView.classList.add('hide');
   modalOverlay.classList.add('show');
-  editNameEl.focus();
+  editHost.focus();
 }
 
 function closeModal() {
+  editSessionId += 1;
+  bypassSessionId += 1;
   modalOverlay.classList.remove('show');
   bypassView.classList.remove('show');
   mainView.classList.remove('hide');
   editStatus.textContent = '';
+  setBypassStatus('');
+  setCommonMenuOpen(false);
 }
 
 // ── Bypass-list summary (config view) ──
-// The hidden #editBypass textarea stays the canonical string the config Save reads.
 const PREVIEW_MAX = 3;
 function renderBypassBtn() {
-  const items = splitList(editBypass.value);
+  const items = Shared.parseBypassList(draftBypass);
   bypassCountEl.textContent = t('bypassCount', String(items.length));
   bypassPreview.innerHTML = '';
   if (!items.length) {
@@ -323,7 +513,7 @@ function renderBypassBtn() {
     bypassPreview.appendChild(e);
     return;
   }
-  items.slice(0, PREVIEW_MAX).forEach(v => {
+  items.slice(0, PREVIEW_MAX).forEach((v) => {
     const c = document.createElement('span');
     c.className = 'mini-chip';
     c.textContent = v;
@@ -340,95 +530,393 @@ function renderBypassBtn() {
 // ── Chip editor (bypass view) ──
 let bypassChips = [];
 
+const COMMON_ADDRS = ['10.0.0.0/8', '192.168.0.0/16', '172.16.0.0/12', '*.local'];
+const commonCheckboxes = new Map();
+
+function setCommonMenuOpen(open) {
+  if (!commonDropdown || !commonToggle) return;
+  commonDropdown.classList.toggle('open', Boolean(open));
+  commonToggle.setAttribute('aria-expanded', String(Boolean(open)));
+}
+
+function syncCommonMenu() {
+  const selectedSet = new Set(bypassChips);
+  let selectedCount = 0;
+  for (const addr of COMMON_ADDRS) {
+    const cb = commonCheckboxes.get(addr);
+    const checked = selectedSet.has(addr);
+    if (checked) selectedCount += 1;
+    if (cb) cb.checked = checked;
+  }
+  if (commonMeta) {
+    commonMeta.textContent = selectedCount ? `${selectedCount}/${COMMON_ADDRS.length}` : '';
+  }
+}
+
+function updateClearButtonState() {
+  if (!bypassClear) return;
+  bypassClear.disabled = bypassChips.length === 0 && !chipInput.value.trim();
+}
+
 function renderChips() {
-  chipBox.querySelectorAll('.chip').forEach(n => n.remove());
-  bypassChips.forEach(val => {
+  chipBox.querySelectorAll('.chip').forEach((n) => n.remove());
+  bypassChips.forEach((val) => {
     const chip = document.createElement('span');
     chip.className = 'chip';
     const text = document.createElement('span');
     text.className = 'chip-text';
     text.textContent = val;
-    const x = document.createElement('span');
+    const x = document.createElement('button');
+    x.type = 'button';
     x.className = 'chip-x';
     x.textContent = '×';
     x.dataset.val = val;
+    x.setAttribute('aria-label', t('ariaRemoveChip', val));
     chip.append(text, x);
     chipBox.insertBefore(chip, chipInput);
   });
+  syncCommonMenu();
+  updateClearButtonState();
 }
 
-// Accept whitespace/comma-separated input; dedupe against existing chips.
-function addChips(raw) {
-  splitList(raw).forEach(v => {
-    if (!bypassChips.includes(v)) bypassChips.push(v);
-  });
-  chipInput.value = '';
+function addChips(raw, { clearInput = false } = {}) {
+  const added = Shared.parseBypassList(raw);
+  if (added.length) {
+    bypassChips = Shared.parseBypassList([...bypassChips, ...added]);
+  }
+  if (clearInput) chipInput.value = '';
   renderChips();
-  chipBox.scrollTop = chipBox.scrollHeight; // keep the input row in view
+  chipBox.scrollTop = chipBox.scrollHeight;
 }
+
+chipInput.addEventListener('input', updateClearButtonState);
 
 chipInput.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter') {
     e.preventDefault();
-    addChips(chipInput.value);
+    addChips(chipInput.value, { clearInput: true });
   } else if (e.key === 'Backspace' && !chipInput.value && bypassChips.length) {
     bypassChips.pop();
     renderChips();
   }
 });
+
 chipInput.addEventListener('paste', (e) => {
   const text = (e.clipboardData || window.clipboardData).getData('text');
-  if (text && /[\s,]/.test(text)) { e.preventDefault(); addChips(text); }
+  if (text && /[\s,]/.test(text)) {
+    e.preventDefault();
+    addChips(text, { clearInput: false });
+  }
 });
+
 chipBox.addEventListener('click', (e) => {
   const x = e.target.closest('.chip-x');
-  if (x) { bypassChips = bypassChips.filter(v => v !== x.dataset.val); renderChips(); }
-  chipInput.focus();
+  if (x) {
+    const prevScroll = chipBox.scrollTop;
+    bypassChips = bypassChips.filter((v) => v !== x.dataset.val);
+    renderChips();
+    chipBox.scrollTop = prevScroll;
+    chipInput.focus({ preventScroll: true });
+    return;
+  }
+  if (e.target === chipBox) {
+    chipInput.focus({ preventScroll: true });
+  }
 });
 
-// Common-address quick-add suggestions.
-const COMMON_ADDRS = ['10.0.0.0/8', '192.168.0.0/16', '172.16.0.0/12', '*.local'];
-COMMON_ADDRS.forEach(a => {
-  const b = document.createElement('span');
-  b.className = 'common-chip';
-  b.textContent = '＋ ' + a;
-  b.addEventListener('click', () => { addChips(a); chipInput.focus(); });
-  commonList.appendChild(b);
+// Clear all & File import (with standalone window support for macOS file picker)
+bypassClear.addEventListener('click', () => {
+  bypassChips = [];
+  chipInput.value = '';
+  setBypassStatus('');
+  renderChips();
+  chipInput.focus({ preventScroll: true });
 });
 
-bypassBtn.addEventListener('click', () => {
-  bypassChips = splitList(editBypass.value);
+function readFileAsText(file) {
+  if (file && typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('File read failed'));
+    reader.readAsText(file);
+  });
+}
+
+async function importBypassFile(file) {
+  if (!file) return;
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    setBypassStatus(t('errImportTooLarge'));
+    return;
+  }
+  let text = '';
+  try {
+    text = await readFileAsText(file);
+  } catch {
+    setBypassStatus(t('errImportRead'));
+    return;
+  }
+  const imported = Shared.parseBypassFile(text);
+  if (!imported.length) {
+    setBypassStatus(t('errImportEmpty'));
+    return;
+  }
+  const beforeCount = bypassChips.length;
+  addChips(imported, { clearInput: false });
+  const addedCount = bypassChips.length - beforeCount;
+  if (addedCount > 0) {
+    setBypassStatus(t('importAdded', String(addedCount)), { isInfo: true });
+  } else {
+    setBypassStatus(t('importNoNew'), { isInfo: true });
+  }
+}
+
+function getCurrentWindowSafe() {
+  return new Promise((resolve) => {
+    if (!chrome.windows || typeof chrome.windows.getCurrent !== 'function') {
+      resolve(null);
+      return;
+    }
+    chrome.windows.getCurrent((win) => {
+      if (chrome.runtime.lastError || !win) {
+        resolve(null);
+        return;
+      }
+      resolve(win);
+    });
+  });
+}
+
+bypassImport.addEventListener('click', async () => {
+  if (!isInitialized || isBusy) return;
+  if (
+    !isStandaloneBypass &&
+    chrome.runtime &&
+    typeof chrome.runtime.getURL === 'function' &&
+    ((chrome.windows && typeof chrome.windows.create === 'function') ||
+      (chrome.tabs && typeof chrome.tabs.create === 'function'))
+  ) {
+    if (chipInput.value.trim()) {
+      addChips(chipInput.value, { clearInput: true });
+    }
+    await sessionDraftSet(bypassChips);
+    const url = chrome.runtime.getURL('popup.html?standalone=bypass');
+    const curWin = await getCurrentWindowSafe();
+    const isFullscreen = Boolean(
+      curWin && (curWin.state === 'fullscreen' || curWin.state === 'locked-fullscreen')
+    );
+
+    const onOpened = (created) => {
+      if (chrome.runtime.lastError || !created) {
+        bypassFileInput.value = '';
+        bypassFileInput.click();
+        return;
+      }
+      if (typeof window.close === 'function') window.close();
+    };
+
+    // On macOS native fullscreen, windows.create spawns a fullscreen Space; open a tab instead.
+    if (isFullscreen && chrome.tabs && typeof chrome.tabs.create === 'function') {
+      chrome.tabs.create({ url, active: true }, onOpened);
+      return;
+    }
+
+    if (chrome.windows && typeof chrome.windows.create === 'function') {
+      const width = 340;
+      const height = 520;
+      const opts = { url, type: 'popup', width, height, focused: true };
+      if (
+        curWin &&
+        typeof curWin.left === 'number' &&
+        typeof curWin.top === 'number' &&
+        typeof curWin.width === 'number' &&
+        typeof curWin.height === 'number'
+      ) {
+        opts.left = Math.round(curWin.left + Math.max(0, (curWin.width - width) / 2));
+        opts.top = Math.round(curWin.top + Math.max(0, (curWin.height - height) / 2));
+      }
+      chrome.windows.create(opts, onOpened);
+      return;
+    }
+
+    if (chrome.tabs && typeof chrome.tabs.create === 'function') {
+      chrome.tabs.create({ url, active: true }, onOpened);
+      return;
+    }
+  }
+  bypassFileInput.value = '';
+  bypassFileInput.click();
+});
+
+bypassFileInput.addEventListener('change', () => {
+  const file = bypassFileInput.files && bypassFileInput.files[0];
+  bypassFileInput.value = '';
+  importBypassFile(file);
+});
+
+chipBox.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  chipBox.classList.add('drag-over');
+});
+chipBox.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  chipBox.classList.add('drag-over');
+});
+chipBox.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget || (typeof chipBox.contains === 'function' && !chipBox.contains(e.relatedTarget))) {
+    chipBox.classList.remove('drag-over');
+  }
+});
+chipBox.addEventListener('drop', (e) => {
+  e.preventDefault();
+  chipBox.classList.remove('drag-over');
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  importBypassFile(file);
+});
+
+// Common-address dropdown menu with persistent checkboxes
+COMMON_ADDRS.forEach((a) => {
+  const item = document.createElement('label');
+  item.className = 'common-item';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.className = 'common-check';
+  cb.value = a;
+  cb.addEventListener('change', () => {
+    if (cb.checked) {
+      addChips(a, { clearInput: false });
+    } else {
+      bypassChips = bypassChips.filter((v) => v !== a);
+      renderChips();
+    }
+  });
+  const text = document.createElement('span');
+  text.textContent = a;
+  item.append(cb, text);
+  commonMenu.appendChild(item);
+  commonCheckboxes.set(a, cb);
+});
+
+commonToggle.addEventListener('click', () => {
+  setCommonMenuOpen(!commonDropdown.classList.contains('open'));
+});
+
+document.addEventListener('click', (e) => {
+  if (!commonDropdown || !commonDropdown.classList.contains('open')) return;
+  if (!e.target || typeof e.target.closest !== 'function' || !e.target.closest('#commonDropdown')) {
+    setCommonMenuOpen(false);
+  }
+});
+
+function openBypassView({ focusImport = false } = {}) {
+  bypassSessionId += 1;
+  setBypassStatus('');
+  setCommonMenuOpen(false);
+  bypassChips = Shared.parseBypassList(draftBypass);
   chipInput.value = '';
   renderChips();
-  // Match the config view's current height so switching views doesn't resize the popup;
-  // the chip box (flex:1) absorbs the difference and scrolls internally.
-  bypassView.style.height = modalOverlay.offsetHeight + 'px';
   modalOverlay.classList.remove('show');
   bypassView.classList.add('show');
-  chipInput.focus();
-});
-bypassCancel.addEventListener('click', () => {          // discard: don't touch editBypass
-  bypassView.classList.remove('show');
-  modalOverlay.classList.add('show');
-});
-bypassDone.addEventListener('click', () => {
-  if (chipInput.value.trim()) addChips(chipInput.value); // fold pending text into a chip
-  editBypass.value = bypassChips.join('\n');
-  renderBypassBtn();
-  bypassView.classList.remove('show');
-  modalOverlay.classList.add('show');
-});
-
-function flashError() {
-  toggleBar.classList.add('error');
-  setTimeout(() => toggleBar.classList.remove('error'), 1200);
+  if (focusImport && bypassImport) {
+    bypassImport.focus();
+  } else {
+    chipInput.focus();
+  }
 }
+
+bypassBtn.addEventListener('click', () => openBypassView());
+
+bypassCancel.addEventListener('click', closeBypassView);
+
+async function saveBypassAction() {
+  if (!isInitialized || isBusy) return;
+  setBypassStatus('');
+  if (chipInput.value.trim()) {
+    addChips(chipInput.value, { clearInput: true });
+  }
+
+  const nextBypass = Shared.parseBypassList(bypassChips).join('\n');
+  let v = { ok: false };
+  if (!isStandaloneBypass) {
+    applyAutoParseHost();
+    v = Shared.validateProxyConfig({
+      scheme: editScheme.value,
+      host: editHost.value,
+      port: editPort.value,
+      user: editUser.value,
+      pass: editPass.value,
+      bypass: nextBypass
+    });
+  }
+
+  const session = bypassSessionId;
+  isBusy = true;
+  bypassSave.disabled = true;
+
+  try {
+    if (!isStandaloneBypass && v.ok) {
+      const res = await sendBg({ action: 'saveConfig', ...v.config });
+      if (res && res.ok) {
+        currentState = {
+          ...(res.config || v.config),
+          enabled: Boolean(res.enabled)
+        };
+        draftBypass = currentState.bypass;
+        editScheme.value = currentState.scheme;
+        editHost.value = currentState.host;
+        editPort.value = currentState.port;
+        updateAuthFieldsForScheme(currentState.scheme);
+        renderToggle();
+        renderBypassBtn();
+        if (session === bypassSessionId) {
+          closeBypassView();
+        }
+      } else {
+        if (res && typeof res.enabled === 'boolean') {
+          currentState.enabled = res.enabled;
+          renderToggle();
+        }
+        if (session === bypassSessionId) {
+          setBypassStatus(t('errSetFailed', errorMessageFromRes(res)));
+        }
+      }
+    } else {
+      const res = await sendBg({ action: 'saveBypass', bypass: nextBypass });
+      if (res && res.ok) {
+        currentState.bypass = typeof res.bypass === 'string' ? res.bypass : nextBypass;
+        draftBypass = currentState.bypass;
+        if (typeof res.enabled === 'boolean') {
+          currentState.enabled = res.enabled;
+          renderToggle();
+        }
+        renderBypassBtn();
+        if (session === bypassSessionId) {
+          closeBypassView();
+        }
+      } else {
+        if (res && typeof res.enabled === 'boolean') {
+          currentState.enabled = res.enabled;
+          renderToggle();
+        }
+        if (session === bypassSessionId) {
+          setBypassStatus(t('errSetFailed', errorMessageFromRes(res)));
+        }
+      }
+    }
+  } finally {
+    isBusy = false;
+    bypassSave.disabled = false;
+  }
+}
+
+bypassSave.addEventListener('click', saveBypassAction);
 
 // ── Render ──
 function renderToggle() {
-  if (currentState.enabled) {
-    toggleBar.classList.add('on');
-  } else {
-    toggleBar.classList.remove('on');
-  }
+  const on = Boolean(currentState.enabled);
+  toggleBar.classList.toggle('on', on);
+  toggleBar.setAttribute('aria-checked', String(on));
 }

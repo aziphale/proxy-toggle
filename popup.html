@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html>
 <head>
   <meta charset="UTF-8" />
   <title>Proxy Toggle</title>
@@ -10,8 +10,55 @@
       width: 280px;
       background: #f5f5f5;
       color: #333;
-      overflow: hidden;
+      overflow-x: hidden;
     }
+    body.standalone-bypass { width: 100%; min-width: 280px; min-height: 100vh; }
+    body.standalone-bypass .main-view { display: none; }
+    body.standalone-bypass #bypassView.show {
+      width: 100%;
+      max-width: 340px;
+      min-height: 100vh;
+      max-height: none;
+      margin: 0 auto;
+    }
+    body.standalone-bypass #bypassImport {
+      background: #222;
+      border-color: #222;
+      color: #fff;
+    }
+    body.standalone-bypass #bypassImport:hover:not(:disabled) {
+      background: #444;
+      border-color: #444;
+      color: #fff;
+    }
+    @media (min-width: 420px) {
+      body.standalone-bypass {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px;
+        background: #ececef;
+      }
+      body.standalone-bypass #bypassView.show {
+        min-height: 360px;
+        max-height: calc(100vh - 48px);
+        margin: 0;
+        background: #f5f5f5;
+        border: 1px solid #dcdce2;
+        border-radius: 14px;
+        box-shadow: 0 10px 30px rgba(0,0,0,.08);
+      }
+    }
+    .standalone-note {
+      display: none;
+      font-size: 11.5px;
+      color: #3a3a40;
+      background: #ececef;
+      border-radius: 6px;
+      padding: 6px 9px;
+      margin-bottom: 10px;
+    }
+    body.standalone-bypass .standalone-note { display: block; }
 
     /* ── Main view ── */
     .main-view { padding: 16px; }
@@ -62,24 +109,42 @@
       display: inline-block;
       transition: background .3s;
     }
+    .pill.no-anim .slider,
+    .pill.no-anim .pill-side,
+    .pill.no-anim .dot {
+      transition: none !important;
+    }
     /* OFF (default) */
     .pill .side-off  { color: #333; }
-    .pill .side-on   { color: #aaa; }
-    .pill .dot-off   { background: #aaa; }
-    .pill .dot-on    { background: #ccc; }
+    .pill .side-on   { color: #66666d; }
+    .pill .dot-off   { background: #76767d; }
+    .pill .dot-on    { background: #8e8e96; }
     /* ON */
-    .pill.on  .side-off  { color: #aaa; }
+    .pill.on  .side-off  { color: #66666d; }
     .pill.on  .side-on   { color: #fff; }
-    .pill.on  .dot-off   { background: #ccc; }
+    .pill.on  .dot-off   { background: #8e8e96; }
     .pill.on  .dot-on    { background: #fff; }
 
     /* Error flash */
     .pill.error { animation: shake .4s; }
-    .pill.error .slider { background: #e53935 !important; }
+    .pill.error .slider { background: #c62828 !important; }
     @keyframes shake {
       0%, 100% { transform: translateX(0); }
       20%, 60% { transform: translateX(-4px); }
       40%, 80% { transform: translateX(4px); }
+    }
+
+    /* Keyboard focus indicators */
+    .pill:focus-visible,
+    .edit-btn:focus-visible,
+    .bypass-btn:focus-visible,
+    .bypass-action-btn:focus-visible,
+    .common-toggle:focus-visible,
+    .common-check:focus-visible,
+    .modal-btns button:focus-visible,
+    .chip-x:focus-visible {
+      outline: 2px solid #222;
+      outline-offset: 2px;
     }
 
     /* Edit button */
@@ -100,7 +165,7 @@
     }
     .edit-btn:hover { background: #444; }
 
-    /* Transient feedback overlay on the pill (long-press bypass) */
+    /* Transient feedback overlay on the pill (long-press bypass & errors) */
     .pill-toast {
       position: absolute;
       inset: 0;
@@ -118,11 +183,16 @@
       opacity: 0;
       pointer-events: none;
       transition: opacity .2s;
-      white-space: nowrap;
+    }
+    .pill-toast-text {
+      display: block;
+      max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .pill-toast.show { opacity: 1; }
+    .pill-toast.is-error { background: #c62828; }
 
     /* ── Edit view (inline, replaces main) ── */
     .edit-view {
@@ -130,8 +200,13 @@
       padding: 16px;
     }
     .edit-view.show { display: block; }
-    /* Bypass editor: flex column so the chip box fills to match the config view height */
-    #bypassView.show { display: flex; flex-direction: column; }
+    /* Bypass editor: flex column with safe height bounds so footer buttons stay visible */
+    #bypassView.show {
+      display: flex;
+      flex-direction: column;
+      min-height: 320px;
+      max-height: 560px;
+    }
     .edit-view h3 {
       font-size: 14px;
       font-weight: 600;
@@ -141,10 +216,9 @@
     .field label {
       display: block;
       font-size: 12px;
-      color: #888;
+      color: #5e5e64;
       margin-bottom: 3px;
     }
-    .field textarea,
     .field input, .field select {
       width: 100%;
       padding: 7px 10px;
@@ -153,14 +227,21 @@
       border-radius: 6px;
       outline: none;
       font-family: inherit;
+      background: #fff;
+      color: #333;
       transition: border-color .15s;
     }
-    .field input:focus, .field select:focus, .field textarea:focus { border-color: #222; }
-    .field textarea { resize: vertical; font-family: inherit; }
+    .field input:focus, .field select:focus { border-color: #222; }
+    .field input:disabled {
+      background: #ececef;
+      color: #66666d;
+      cursor: not-allowed;
+    }
     .row { display: flex; gap: 8px; }
     .row .field { flex: 1; }
     .row .field.port { max-width: 80px; }
-    .err { font-size: 12px; color: #f44336; min-height: 0; margin-top: 0; }
+    .err { font-size: 12px; color: #c62828; min-height: 0; margin-top: 0; }
+    .err.is-info { color: #3a3a40; }
     .err:not(:empty) { margin-top: 6px; }
     .modal-btns {
       display: flex;
@@ -176,7 +257,7 @@
       font-family: inherit;
       transition: background .15s;
     }
-    .btn-cancel { background: #f5f5f5; border: 1px solid #ddd; color: #666; }
+    .btn-cancel { background: #f5f5f5; border: 1px solid #d0d0d5; color: #555; }
     .btn-cancel:hover { background: #ebebeb; }
     .btn-save   { background: #222; border: 1px solid #222; color: #fff; }
     .btn-save:hover { background: #444; }
@@ -190,6 +271,7 @@
       border-radius: 8px;
       cursor: pointer;
       font-family: inherit;
+      text-align: left;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -197,9 +279,9 @@
     }
     .bypass-btn:hover { border-color: #bbb; }
     .bypass-head { display: flex; align-items: center; justify-content: space-between; }
-    .bypass-title { font-size: 13px; color: #888; }
-    .bypass-count { font-size: 12px; color: #9a9aa0; }
-    .bypass-count::after { content: ' ›'; color: #c0c0c5; }
+    .bypass-title { font-size: 13px; color: #5e5e64; }
+    .bypass-count { font-size: 12px; color: #66666d; }
+    .bypass-count::after { content: ' ›'; color: #76767e; }
     .bypass-preview { display: flex; flex-wrap: wrap; gap: 6px; }
     .mini-chip {
       max-width: 150px;
@@ -213,18 +295,19 @@
       font-family: ui-monospace, 'SF Mono', Menlo, monospace;
       color: #3a3a40;
     }
-    .mini-chip.more { color: #8a8a90; }
-    .mini-chip.empty { background: transparent; color: #b0b0b5; padding-left: 0; font-family: inherit; }
+    .mini-chip.more { color: #5e5e64; }
+    .mini-chip.empty { background: transparent; color: #66666d; padding-left: 0; font-family: inherit; }
 
     /* Chip editor (bypass view) */
-    .bypass-hint { font-size: 12px; color: #9a9aa0; margin: -8px 0 12px; }
+    .bypass-hint { font-size: 12px; color: #66666d; margin: -8px 0 12px; }
     .chip-box {
       background: #fff;
       border: 1px solid #ddd;
       border-radius: 10px;
       padding: 9px;
-      flex: 1;            /* fill the height set on #bypassView */
-      min-height: 120px;  /* floor when the config view is short */
+      flex: 1 1 auto;
+      min-height: 96px;
+      max-height: 220px;
       overflow-y: auto;
       display: flex;
       flex-wrap: wrap;
@@ -233,6 +316,11 @@
       cursor: text;
     }
     .chip-box:focus-within { border-color: #222; }
+    .chip-box.drag-over {
+      border-color: #222;
+      background: #f2f2f6;
+      border-style: dashed;
+    }
     /* Custom scrollbar: track kept clear of the rounded corners so the border
        stays continuous; slim inset thumb. */
     .chip-box::-webkit-scrollbar { width: 12px; }
@@ -263,13 +351,18 @@
       align-items: center;
       justify-content: center;
       width: 16px; height: 16px;
+      padding: 0;
+      border: none;
+      background: transparent;
       border-radius: 5px;
-      color: #9a9aa0;
+      color: #66666d;
       font-size: 15px;
+      font-family: inherit;
+      line-height: 1;
       cursor: pointer;
       flex-shrink: 0;
     }
-    .chip-x:hover { background: #e2e2e6; color: #555; }
+    .chip-x:hover { background: #e2e2e6; color: #333; }
     .chip-input {
       flex: 1;
       min-width: 80px;
@@ -280,26 +373,101 @@
       font-family: ui-monospace, 'SF Mono', Menlo, monospace;
       color: #1c1c1e;
     }
-    .common-label { font-size: 11.5px; color: #a0a0a6; margin: 14px 0 7px; }
-    .common-list { display: flex; flex-wrap: wrap; gap: 6px; }
-    .common-chip {
-      border: 1px dashed #cfcfd5;
-      color: #6e6e75;
-      border-radius: 7px;
-      padding: 4px 9px;
-      font-size: 12px;
-      font-family: ui-monospace, Menlo, monospace;
-      background: transparent;
-      cursor: pointer;
-      transition: border-color .15s, color .15s;
+    .bypass-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
     }
-    .common-chip:hover { border-color: #999; color: #333; }
+    .bypass-action-btn {
+      flex: 1;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      font-family: inherit;
+      border: 1px solid #d0d0d5;
+      border-radius: 7px;
+      background: #fff;
+      color: #333;
+      cursor: pointer;
+      transition: border-color .15s, background .15s, color .15s;
+    }
+    .bypass-action-btn:hover:not(:disabled) {
+      border-color: #888;
+      background: #f7f7f9;
+    }
+    .bypass-action-btn:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+    .common-dropdown {
+      margin-top: 8px;
+    }
+    .common-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font-size: 12px;
+      font-family: inherit;
+      color: #333;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    .common-toggle:hover { border-color: #bbb; background: #fafafa; }
+    .common-toggle-label { font-weight: 500; color: #5e5e64; }
+    .common-toggle-right { display: inline-flex; align-items: center; gap: 6px; }
+    .common-meta { font-size: 11.5px; color: #66666d; }
+    .common-arrow {
+      display: block;
+      width: 16px;
+      height: 16px;
+      color: #5e5e64;
+      flex-shrink: 0;
+      transition: transform .15s;
+    }
+    .common-dropdown.open .common-arrow { transform: rotate(180deg); }
+    .common-menu {
+      display: none;
+      margin-top: 4px;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,.08);
+      padding: 4px;
+    }
+    .common-dropdown.open .common-menu { display: block; }
+    .common-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+      color: #1c1c1e;
+      cursor: pointer;
+      user-select: none;
+    }
+    .common-item:hover { background: #f2f2f5; }
+    .common-check {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      accent-color: #222;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body>
 
   <div class="main-view">
-    <div class="pill" id="toggleBar" data-i18n-title="pillHint">
+    <div class="pill no-anim" id="toggleBar" role="switch" tabindex="0" aria-checked="false" data-i18n-aria-label="extName" data-i18n-title="pillHint">
       <div class="slider"></div>
       <div class="pill-side side-off">
         <span class="dot dot-off"></span>
@@ -309,21 +477,19 @@
         <span data-i18n="proxyOn"></span>
         <span class="dot dot-on"></span>
       </div>
-      <div class="pill-toast" id="pillToast"></div>
+      <div class="pill-toast" id="pillToast" role="status" aria-live="polite">
+        <span class="pill-toast-text" id="pillToastText"></span>
+      </div>
     </div>
 
-    <button class="edit-btn" id="editBtn" data-i18n="editProxy"></button>
+    <button type="button" class="edit-btn" id="editBtn" data-i18n="editProxy"></button>
   </div>
 
   <!-- Edit view (inline, replaces main) -->
   <div class="edit-view" id="editView">
     <h3 data-i18n="editTitle"></h3>
     <div class="field">
-      <label data-i18n="labelName"></label>
-      <input id="editName" type="text" data-i18n-ph="phName" spellcheck="false" />
-    </div>
-    <div class="field">
-      <label data-i18n="labelScheme"></label>
+      <label for="editScheme" data-i18n="labelScheme"></label>
       <select id="editScheme">
         <option value="http">HTTP</option>
         <option value="https">HTTPS</option>
@@ -333,20 +499,20 @@
     </div>
     <div class="row">
       <div class="field">
-        <label data-i18n="labelHost"></label>
+        <label for="editHost" data-i18n="labelHost"></label>
         <input id="editHost" type="text" placeholder="192.168.1.100" spellcheck="false" />
       </div>
       <div class="field port">
-        <label data-i18n="labelPort"></label>
-        <input id="editPort" type="text" placeholder="8080" />
+        <label for="editPort" data-i18n="labelPort"></label>
+        <input id="editPort" type="text" placeholder="8080" inputmode="numeric" />
       </div>
     </div>
     <div class="field">
-      <label data-i18n="labelUser"></label>
+      <label for="eUser" data-i18n="labelUser"></label>
       <input id="eUser" type="text" autocomplete="off" spellcheck="false" />
     </div>
     <div class="field">
-      <label data-i18n="labelPass"></label>
+      <label for="ePass" data-i18n="labelPass"></label>
       <input id="ePass" type="password" autocomplete="off" />
     </div>
     <div class="field">
@@ -357,12 +523,11 @@
         </span>
         <span class="bypass-preview" id="bypassPreview"></span>
       </button>
-      <textarea id="editBypass" style="display:none"></textarea>
     </div>
-    <div class="err" id="editErr"></div>
+    <div class="err" id="editErr" role="alert" aria-live="assertive"></div>
     <div class="modal-btns">
-      <button class="btn-cancel" id="btnCancel" data-i18n="btnCancel"></button>
-      <button class="btn-save" id="btnSave" data-i18n="btnSave"></button>
+      <button type="button" class="btn-cancel" id="btnCancel" data-i18n="btnCancel"></button>
+      <button type="button" class="btn-save" id="btnDone" data-i18n="btnDone"></button>
     </div>
   </div>
 
@@ -370,17 +535,35 @@
   <div class="edit-view" id="bypassView">
     <h3 data-i18n="bypassTitle"></h3>
     <div class="bypass-hint" data-i18n="bypassHint"></div>
+    <div class="standalone-note" id="standaloneImportNote" data-i18n="standaloneImportHint"></div>
     <div class="chip-box" id="chipBox">
       <input class="chip-input" id="chipInput" data-i18n-ph="phChip" spellcheck="false" autocomplete="off" />
     </div>
-    <div class="common-label" data-i18n="commonAddr"></div>
-    <div class="common-list" id="commonList"></div>
+    <div class="bypass-actions">
+      <button type="button" class="bypass-action-btn" id="bypassImport" data-i18n="btnImportFile"></button>
+      <button type="button" class="bypass-action-btn" id="bypassClear" data-i18n="btnClearAll"></button>
+      <input type="file" id="bypassFileInput" accept=".txt,.csv,.list,.conf,text/plain" hidden />
+    </div>
+    <div class="common-dropdown" id="commonDropdown">
+      <button type="button" class="common-toggle" id="commonToggle" aria-expanded="false" aria-controls="commonMenu">
+        <span class="common-toggle-label" data-i18n="commonAddr"></span>
+        <span class="common-toggle-right">
+          <span class="common-meta" id="commonMeta"></span>
+          <svg class="common-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3.5 6l4.5 4.5L12.5 6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+      </button>
+      <div class="common-menu" id="commonMenu" role="group" data-i18n-aria-label="commonAddr"></div>
+    </div>
+    <div class="err" id="bypassErr" role="alert" aria-live="assertive"></div>
     <div class="modal-btns">
-      <button class="btn-cancel" id="bypassCancel" data-i18n="btnCancel"></button>
-      <button class="btn-save" id="bypassDone" data-i18n="btnDone"></button>
+      <button type="button" class="btn-cancel" id="bypassCancel" data-i18n="btnCancel"></button>
+      <button type="button" class="btn-save" id="bypassSave" data-i18n="btnSave"></button>
     </div>
   </div>
 
+  <script src="shared.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
