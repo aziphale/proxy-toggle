@@ -93,24 +93,69 @@ const BADGE_DURATION_MS = 1800;
 let badgeTimer = null;
 let badgeSeq = 0;
 
+// Icon updates are applied in order so a temporary gray flash cannot
+// finish after a newer on/off state and leave the toolbar stuck.
+let iconChain = Promise.resolve();
+let iconFlashTimer = null;
+let iconFlashSeq = 0;
+let iconFlashRestore = null;
+
+function applyIcon(state) {
+  const run = iconChain.then(
+    () =>
+      new Promise((resolve) => {
+        chrome.action.setIcon(
+          {
+            path: {
+              16: `assets/${state}-16.png`,
+              32: `assets/${state}-32.png`,
+              48: `assets/${state}-48.png`,
+              128: `assets/${state}-128.png`
+            }
+          },
+          () => {
+            void chrome.runtime.lastError;
+            resolve();
+          }
+        );
+      })
+  );
+  iconChain = run.catch(() => {});
+  return run;
+}
+
+function cancelIconFlash({ restore = false } = {}) {
+  const pending = restore ? iconFlashRestore : null;
+  if (iconFlashTimer) {
+    clearTimeout(iconFlashTimer);
+    iconFlashTimer = null;
+  }
+  iconFlashSeq += 1;
+  iconFlashRestore = null;
+  if (pending) return applyIcon(pending);
+  return Promise.resolve();
+}
+
 function setIconSafe(enabled) {
-  const state = enabled ? 'on' : 'off';
-  return new Promise((resolve) => {
-    chrome.action.setIcon(
-      {
-        path: {
-          16: `assets/${state}-16.png`,
-          32: `assets/${state}-32.png`,
-          48: `assets/${state}-48.png`,
-          128: `assets/${state}-128.png`
-        }
-      },
-      () => {
-        void chrome.runtime.lastError;
-        resolve();
-      }
-    );
-  });
+  cancelIconFlash();
+  return applyIcon(enabled ? 'on' : 'off');
+}
+
+// Site-bypass shortcut feedback. The off artwork is the gray icon.
+// Show it for the same brief window the old badge used, then restore
+// the real on/off icon. No checkmark badge.
+function flashGrayIcon(proxyEnabled) {
+  cancelIconFlash();
+  const seq = ++iconFlashSeq;
+  iconFlashRestore = proxyEnabled ? 'on' : 'off';
+  iconFlashTimer = setTimeout(() => {
+    if (seq !== iconFlashSeq) return;
+    iconFlashTimer = null;
+    const restore = iconFlashRestore;
+    iconFlashRestore = null;
+    if (restore) applyIcon(restore);
+  }, BADGE_DURATION_MS);
+  return Promise.all([clearBadgeSafe(), applyIcon('off')]);
 }
 
 function clearBadgeSafe() {
@@ -132,8 +177,13 @@ function clearBadgeSafe() {
 }
 
 function flashBadge(text, { variant = 'success', proxyEnabled = false } = {}) {
+  // A failure badge is separate from the gray success flash. If that flash
+  // is still showing, put the real icon back so the red mark is not drawn
+  // on the temporary gray icon.
+  const prelude = variant === 'error' ? cancelIconFlash({ restore: true }) : Promise.resolve();
+
   if (!chrome.action || typeof chrome.action.setBadgeText !== 'function') {
-    return Promise.resolve();
+    return prelude;
   }
 
   if (badgeTimer) {
@@ -191,7 +241,7 @@ function flashBadge(text, { variant = 'success', proxyEnabled = false } = {}) {
     clearBadgeSafe();
   }, BADGE_DURATION_MS);
 
-  return Promise.all(tasks);
+  return prelude.then(() => Promise.all(tasks));
 }
 
 function queryActiveTab() {
@@ -555,10 +605,8 @@ if (chrome.commands && chrome.commands.onCommand) {
         const res = await updateBypassInternal({ mode: 'addOnly' });
         if (!res || !res.ok) {
           await flashBadge('!', { variant: 'error' });
-        } else if (res.alreadyPresent) {
-          await flashBadge('✓', { variant: 'muted', proxyEnabled: Boolean(res.enabled) });
         } else {
-          await flashBadge('✓', { variant: 'success', proxyEnabled: Boolean(res.enabled) });
+          await flashGrayIcon(Boolean(res.enabled));
         }
         return res;
       });
