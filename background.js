@@ -89,11 +89,9 @@ function proxyClear() {
   });
 }
 
-const BADGE_DURATION_MS = 1800;
-let badgeTimer = null;
-let badgeSeq = 0;
+const ICON_FLASH_MS = 1800;
 
-// Icon updates are applied in order so a temporary gray flash cannot
+// Icon updates are applied in order so a temporary color flash cannot
 // finish after a newer on/off state and leave the toolbar stuck.
 let iconChain = Promise.resolve();
 let iconFlashTimer = null;
@@ -124,16 +122,13 @@ function applyIcon(state) {
   return run;
 }
 
-function cancelIconFlash({ restore = false } = {}) {
-  const pending = restore ? iconFlashRestore : null;
+function cancelIconFlash() {
   if (iconFlashTimer) {
     clearTimeout(iconFlashTimer);
     iconFlashTimer = null;
   }
   iconFlashSeq += 1;
   iconFlashRestore = null;
-  if (pending) return applyIcon(pending);
-  return Promise.resolve();
 }
 
 function setIconSafe(enabled) {
@@ -141,29 +136,26 @@ function setIconSafe(enabled) {
   return applyIcon(enabled ? 'on' : 'off');
 }
 
-// Site-bypass shortcut feedback. The off artwork is the gray icon.
-// Show it for the same brief window the old badge used, then restore
-// the real on/off icon. No checkmark badge.
-function flashGrayIcon(proxyEnabled) {
+// Shortcut feedback keeps the current shape: filled circle when the proxy
+// is on, ring when it is off. Gray (#76767d) is success. Red (#c62828) is
+// failure. Both match colors already used in the popup. The colored icon
+// shows for ICON_FLASH_MS, then the real on/off icon returns. No badge.
+function flashColoredIcon(tone, proxyEnabled) {
   cancelIconFlash();
   const seq = ++iconFlashSeq;
-  iconFlashRestore = proxyEnabled ? 'on' : 'off';
+  const restore = proxyEnabled ? 'on' : 'off';
+  iconFlashRestore = restore;
   iconFlashTimer = setTimeout(() => {
     if (seq !== iconFlashSeq) return;
     iconFlashTimer = null;
-    const restore = iconFlashRestore;
+    const back = iconFlashRestore;
     iconFlashRestore = null;
-    if (restore) applyIcon(restore);
-  }, BADGE_DURATION_MS);
-  return Promise.all([clearBadgeSafe(), applyIcon('off')]);
+    if (back) applyIcon(back);
+  }, ICON_FLASH_MS);
+  return Promise.all([clearBadgeSafe(), applyIcon(`${tone}-${restore}`)]);
 }
 
 function clearBadgeSafe() {
-  if (badgeTimer) {
-    clearTimeout(badgeTimer);
-    badgeTimer = null;
-  }
-  badgeSeq += 1;
   return new Promise((resolve) => {
     if (!chrome.action || typeof chrome.action.setBadgeText !== 'function') {
       resolve();
@@ -174,74 +166,6 @@ function clearBadgeSafe() {
       resolve();
     });
   });
-}
-
-function flashBadge(text, { variant = 'success', proxyEnabled = false } = {}) {
-  // A failure badge is separate from the gray success flash. If that flash
-  // is still showing, put the real icon back so the red mark is not drawn
-  // on the temporary gray icon.
-  const prelude = variant === 'error' ? cancelIconFlash({ restore: true }) : Promise.resolve();
-
-  if (!chrome.action || typeof chrome.action.setBadgeText !== 'function') {
-    return prelude;
-  }
-
-  if (badgeTimer) {
-    clearTimeout(badgeTimer);
-    badgeTimer = null;
-  }
-  const seq = ++badgeSeq;
-
-  let bg = '#222222';
-  let fg = '#ffffff';
-  if (variant === 'error') {
-    bg = '#c62828';
-    fg = '#ffffff';
-  } else if (variant === 'muted') {
-    bg = '#76767d';
-    fg = '#ffffff';
-  } else if (proxyEnabled) {
-    bg = '#ffffff';
-    fg = '#111111';
-  }
-
-  const tasks = [];
-  if (typeof chrome.action.setBadgeBackgroundColor === 'function') {
-    tasks.push(
-      new Promise((resolve) => {
-        chrome.action.setBadgeBackgroundColor({ color: bg }, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      })
-    );
-  }
-  if (typeof chrome.action.setBadgeTextColor === 'function') {
-    tasks.push(
-      new Promise((resolve) => {
-        chrome.action.setBadgeTextColor({ color: fg }, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      })
-    );
-  }
-  tasks.push(
-    new Promise((resolve) => {
-      chrome.action.setBadgeText({ text }, () => {
-        void chrome.runtime.lastError;
-        resolve();
-      });
-    })
-  );
-
-  badgeTimer = setTimeout(() => {
-    if (seq !== badgeSeq) return;
-    badgeTimer = null;
-    clearBadgeSafe();
-  }, BADGE_DURATION_MS);
-
-  return prelude.then(() => Promise.all(tasks));
 }
 
 function queryActiveTab() {
@@ -596,7 +520,7 @@ if (chrome.commands && chrome.commands.onCommand) {
         if (res && res.ok) {
           await clearBadgeSafe();
         } else {
-          await flashBadge('!', { variant: 'error' });
+          await flashColoredIcon('red', isControlledFixedServers(await proxyGet()));
         }
         return res;
       });
@@ -604,9 +528,9 @@ if (chrome.commands && chrome.commands.onCommand) {
       enqueue(async () => {
         const res = await updateBypassInternal({ mode: 'addOnly' });
         if (!res || !res.ok) {
-          await flashBadge('!', { variant: 'error' });
+          await flashColoredIcon('red', isControlledFixedServers(await proxyGet()));
         } else {
-          await flashGrayIcon(Boolean(res.enabled));
+          await flashColoredIcon('gray', Boolean(res.enabled));
         }
         return res;
       });
