@@ -51,5 +51,7 @@
   "errApplyFailed": { "message": "Could not apply proxy" },
   "errClearFailed": { "message": "Could not disable proxy" },
   "errSetFailed": { "message": "Proxy setup failed: $1" },
+  "btnDoneDraft": { "message": "Done" },
+  "errStorage": { "message": "Cannot read or save local settings. Reopen the popup and try again." },
   "errUnknown": { "message": "Unknown error" }
 }

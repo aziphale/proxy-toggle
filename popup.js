@@ -43,6 +43,7 @@ const bypassView    = document.getElementById('bypassView');
 const bypassStatus  = document.getElementById('bypassErr');
 const bypassCancel  = document.getElementById('bypassCancel');
 const bypassSave    = document.getElementById('bypassSave');
+if (!isStandaloneBypass) bypassSave.textContent = t('btnDoneDraft');
 const bypassCountEl = document.getElementById('bypassCount');
 const bypassPreview = document.getElementById('bypassPreview');
 const chipBox         = document.getElementById('chipBox');
@@ -86,30 +87,32 @@ function setBypassStatus(msg, { isInfo = false } = {}) {
 function sessionDraftSet(chips) {
   return new Promise((resolve) => {
     if (!chrome.storage || !chrome.storage.session) {
-      resolve();
+      resolve(false);
       return;
     }
     chrome.storage.session.set({ [BYPASS_DRAFT_SESSION_KEY]: [...chips] }, () => {
-      void chrome.runtime.lastError;
-      resolve();
+      resolve(!chrome.runtime.lastError);
     });
   });
 }
 
 function sessionDraftGetAndClear() {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (!chrome.storage || !chrome.storage.session) {
-      resolve(null);
+      reject(new Error('Session storage unavailable'));
       return;
     }
     chrome.storage.session.get([BYPASS_DRAFT_SESSION_KEY], (data) => {
       if (chrome.runtime.lastError || !data) {
-        resolve(null);
+        reject(new Error('Cannot read draft'));
         return;
       }
       const draft = data[BYPASS_DRAFT_SESSION_KEY];
       chrome.storage.session.remove([BYPASS_DRAFT_SESSION_KEY], () => {
-        void chrome.runtime.lastError;
+        if (chrome.runtime.lastError) {
+          reject(new Error('Cannot clear draft'));
+          return;
+        }
         resolve(draft !== undefined ? draft : null);
       });
     });
@@ -139,17 +142,18 @@ const hostReadyPromise = new Promise((resolve) => {
 });
 
 sendBg({ action: 'getState' }).then(async (res) => {
-  if (res && res.ok && res.config) {
-    currentState = {
-      host: res.config.host || '',
-      port: res.config.port || '',
-      scheme: res.config.scheme || 'http',
-      user: res.config.user || '',
-      pass: res.config.pass || '',
-      bypass: res.config.bypass || '',
-      enabled: Boolean(res.enabled)
-    };
+  if (!res.ok || !res.config) {
+    if (typeof res.enabled === 'boolean') currentState.enabled = res.enabled;
+    renderToggle();
+    if (isStandaloneBypass) {
+      openBypassView();
+      setBypassStatus(errorMessageFromRes(res));
+    } else {
+      flashError(errorMessageFromRes(res));
+    }
+    return;
   }
+  currentState = { ...currentState, ...res.config, enabled: Boolean(res.enabled) };
   renderToggle();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -157,7 +161,14 @@ sendBg({ action: 'getState' }).then(async (res) => {
     });
   });
   if (isStandaloneBypass) {
-    const pending = await sessionDraftGetAndClear();
+    let pending;
+    try {
+      pending = await sessionDraftGetAndClear();
+    } catch {
+      openBypassView();
+      setBypassStatus(t('errStorage'));
+      return;
+    }
     draftBypass = Array.isArray(pending)
       ? Shared.parseBypassList(pending).join('\n')
       : currentState.bypass;
@@ -214,6 +225,10 @@ async function longPressBypass() {
       return;
     }
     const res = await sendBg({ action: 'toggleSiteBypass', host: currentHost });
+    if (typeof res.enabled === 'boolean') {
+      currentState.enabled = res.enabled;
+      renderToggle();
+    }
     if (res && res.ok) {
       if (typeof res.bypass === 'string') {
         currentState.bypass = res.bypass;
@@ -274,6 +289,10 @@ async function handleToggleAction() {
     isBusy = true;
     try {
       const res = await sendBg({ action: 'clearProxy' });
+      if (typeof res.enabled === 'boolean') {
+        currentState.enabled = res.enabled;
+        renderToggle();
+      }
       if (res && res.ok) {
         currentState.enabled = false;
         renderToggle();
@@ -301,7 +320,7 @@ async function handleToggleAction() {
     } else if (res && res.invalidConfig) {
       openModal();
     } else {
-      currentState.enabled = false;
+      currentState.enabled = Boolean(res.enabled);
       renderToggle();
       flashError(errorMessageFromRes(res));
     }
@@ -702,7 +721,10 @@ bypassImport.addEventListener('click', async () => {
     if (chipInput.value.trim()) {
       addChips(chipInput.value, { clearInput: true });
     }
-    await sessionDraftSet(bypassChips);
+    if (!await sessionDraftSet(bypassChips)) {
+      setBypassStatus(t('errStorage'));
+      return;
+    }
     const url = chrome.runtime.getURL('popup.html?standalone=bypass');
     const curWin = await getCurrentWindowSafe();
     const isFullscreen = Boolean(
@@ -839,72 +861,23 @@ async function saveBypassAction() {
   }
 
   const nextBypass = Shared.parseBypassList(bypassChips).join('\n');
-  let v = { ok: false };
   if (!isStandaloneBypass) {
-    applyAutoParseHost();
-    v = Shared.validateProxyConfig({
-      scheme: editScheme.value,
-      host: editHost.value,
-      port: editPort.value,
-      user: editUser.value,
-      pass: editPass.value,
-      bypass: nextBypass
-    });
+    draftBypass = nextBypass;
+    renderBypassBtn();
+    closeBypassView();
+    return;
   }
 
   const session = bypassSessionId;
   isBusy = true;
   bypassSave.disabled = true;
-
   try {
-    if (!isStandaloneBypass && v.ok) {
-      const res = await sendBg({ action: 'saveConfig', ...v.config });
-      if (res && res.ok) {
-        currentState = {
-          ...(res.config || v.config),
-          enabled: Boolean(res.enabled)
-        };
-        draftBypass = currentState.bypass;
-        editScheme.value = currentState.scheme;
-        editHost.value = currentState.host;
-        editPort.value = currentState.port;
-        updateAuthFieldsForScheme(currentState.scheme);
-        renderToggle();
-        renderBypassBtn();
-        if (session === bypassSessionId) {
-          closeBypassView();
-        }
-      } else {
-        if (res && typeof res.enabled === 'boolean') {
-          currentState.enabled = res.enabled;
-          renderToggle();
-        }
-        if (session === bypassSessionId) {
-          setBypassStatus(t('errSetFailed', errorMessageFromRes(res)));
-        }
-      }
+    const res = await sendBg({ action: 'saveBypass', bypass: nextBypass });
+    if (session !== bypassSessionId) return;
+    if (res.ok) {
+      closeBypassView();
     } else {
-      const res = await sendBg({ action: 'saveBypass', bypass: nextBypass });
-      if (res && res.ok) {
-        currentState.bypass = typeof res.bypass === 'string' ? res.bypass : nextBypass;
-        draftBypass = currentState.bypass;
-        if (typeof res.enabled === 'boolean') {
-          currentState.enabled = res.enabled;
-          renderToggle();
-        }
-        renderBypassBtn();
-        if (session === bypassSessionId) {
-          closeBypassView();
-        }
-      } else {
-        if (res && typeof res.enabled === 'boolean') {
-          currentState.enabled = res.enabled;
-          renderToggle();
-        }
-        if (session === bypassSessionId) {
-          setBypassStatus(t('errSetFailed', errorMessageFromRes(res)));
-        }
-      }
+      setBypassStatus(t('errSetFailed', errorMessageFromRes(res)));
     }
   } finally {
     isBusy = false;

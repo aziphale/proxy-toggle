@@ -51,5 +51,7 @@
   "errApplyFailed": { "message": "无法应用代理设置" },
   "errClearFailed": { "message": "无法关闭代理" },
   "errSetFailed": { "message": "代理设置失败：$1" },
+  "btnDoneDraft": { "message": "完成" },
+  "errStorage": { "message": "无法读取或保存本地设置，请重新打开弹窗后重试。" },
   "errUnknown": { "message": "未知错误" }
 }

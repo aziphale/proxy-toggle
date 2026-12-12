@@ -1,16 +1,14 @@
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) {
+  const commonJS = typeof module === 'object' && module.exports;
+  const api = factory(commonJS ? require('./vendor/tldts.min.js') : root.tldts);
+  if (commonJS) {
     module.exports = api;
   }
   root.ProxyToggleShared = api;
-})(typeof globalThis !== 'undefined' ? globalThis : self, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : self, function (tldts) {
   'use strict';
 
   const VALID_SCHEMES = Object.freeze(['http', 'https', 'socks5', 'socks4']);
-  const SLD_LABELS = new Set([
-    'com', 'net', 'org', 'edu', 'gov', 'co', 'ac', 'or', 'ne', 'go', 'me', 'sch', 'ltd', 'plc'
-  ]);
   const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/;
 
   function isValidScheme(scheme) {
@@ -315,12 +313,7 @@
     if (typeof host !== 'string') return '';
     const clean = host.trim().toLowerCase().replace(/\.+$/, '');
     if (!clean) return '';
-    const parts = clean.split('.').filter(Boolean);
-    if (parts.length <= 2) return parts.join('.');
-    const tld = parts[parts.length - 1];
-    const sld = parts[parts.length - 2];
-    const twoLevelSuffix = tld.length === 2 && SLD_LABELS.has(sld);
-    return parts.slice(twoLevelSuffix ? -3 : -2).join('.');
+    return tldts.getDomain(clean, { allowPrivateDomains: true }) || '';
   }
 
   function siteEntryFromHost(host) {
@@ -329,7 +322,8 @@
     if (!clean) return '';
     if (isIpHost(clean) || !clean.includes('.')) return clean;
     const domain = registrableDomain(clean);
-    return domain ? '.' + domain : '';
+    // A public suffix itself must never create a rule for all its tenants.
+    return domain ? '.' + domain : clean;
   }
 
   function siteEntryFromUrl(url) {
@@ -338,7 +332,6 @@
 
   return {
     VALID_SCHEMES,
-    SLD_LABELS,
     isValidScheme,
     isSocksScheme,
     isIpHost,

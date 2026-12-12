@@ -1,5 +1,5 @@
 if (typeof ProxyToggleShared === 'undefined' && typeof importScripts === 'function') {
-  importScripts('shared.js');
+  importScripts('vendor/tldts.min.js', 'shared.js');
 }
 const Shared = ProxyToggleShared;
 
@@ -11,17 +11,26 @@ const authAttempts = new Map();
 // keyboard shortcuts, and proxy.onChange events never race out of order.
 let opQueue = Promise.resolve();
 function enqueue(fn) {
-  const run = opQueue.then(() => fn());
+  const run = opQueue.then(() => fn()).catch(async (error) => {
+    if (!(error instanceof StorageError)) throw error;
+    // A toggle may have reached Chrome before its enabled flag failed to persist.
+    const enabled = isControlledFixedServers(await proxyGet());
+    await flashColoredIcon('red', enabled);
+    return { ok: false, errorKey: 'errStorage', enabled };
+  });
   opQueue = run.catch(() => {});
   return run;
 }
 
 // ── Promisified Chrome helpers with lastError checks ──
-function storageGet(keys) {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(keys, (data) => {
-      if (chrome.runtime.lastError || !data) {
-        resolve({});
+class StorageError extends Error {}
+
+function localStorageCall(method, argument) {
+  return new Promise((resolve, reject) => {
+    chrome.storage.local[method](argument, (data) => {
+      const error = chrome.runtime.lastError;
+      if (error || (method === 'get' && !data)) {
+        reject(new StorageError(error?.message || 'Missing storage result'));
         return;
       }
       resolve(data);
@@ -29,29 +38,9 @@ function storageGet(keys) {
   });
 }
 
-function storageSet(items) {
-  return new Promise((resolve) => {
-    chrome.storage.local.set(items, () => {
-      if (chrome.runtime.lastError) {
-        resolve({ ok: false, error: chrome.runtime.lastError.message });
-        return;
-      }
-      resolve({ ok: true });
-    });
-  });
-}
-
-function storageRemove(keys) {
-  return new Promise((resolve) => {
-    chrome.storage.local.remove(keys, () => {
-      if (chrome.runtime.lastError) {
-        resolve({ ok: false, error: chrome.runtime.lastError.message });
-        return;
-      }
-      resolve({ ok: true });
-    });
-  });
-}
+const storageGet = (keys) => localStorageCall('get', keys);
+const storageSet = (items) => localStorageCall('set', items);
+const storageRemove = (keys) => localStorageCall('remove', keys);
 
 function proxyGet() {
   return new Promise((resolve) => {
@@ -89,36 +78,76 @@ function proxyClear() {
   });
 }
 
-const BADGE_DURATION_MS = 1800;
-let badgeTimer = null;
-let badgeSeq = 0;
+const ICON_FLASH_MS = 1800;
+
+// Icon updates are applied in order so a temporary color flash cannot
+// finish after a newer on/off state and leave the toolbar stuck.
+let iconChain = Promise.resolve();
+let iconFlashTimer = null;
+let iconFlashSeq = 0;
+let iconFlashRestore = null;
+
+function applyIcon(state) {
+  const run = iconChain.then(
+    () =>
+      new Promise((resolve) => {
+        chrome.action.setIcon(
+          {
+            path: {
+              16: `assets/${state}-16.png`,
+              32: `assets/${state}-32.png`,
+              48: `assets/${state}-48.png`,
+              128: `assets/${state}-128.png`
+            }
+          },
+          () => {
+            void chrome.runtime.lastError;
+            resolve();
+          }
+        );
+      })
+  );
+  iconChain = run.catch(() => {});
+  return run;
+}
+
+function cancelIconFlash() {
+  if (iconFlashTimer) {
+    clearTimeout(iconFlashTimer);
+    iconFlashTimer = null;
+  }
+  iconFlashSeq += 1;
+  iconFlashRestore = null;
+}
 
 function setIconSafe(enabled) {
   const state = enabled ? 'on' : 'off';
-  return new Promise((resolve) => {
-    chrome.action.setIcon(
-      {
-        path: {
-          16: `assets/${state}-16.png`,
-          32: `assets/${state}-32.png`,
-          48: `assets/${state}-48.png`,
-          128: `assets/${state}-128.png`
-        }
-      },
-      () => {
-        void chrome.runtime.lastError;
-        resolve();
-      }
-    );
-  });
+  // A bypass-only settings change echoes the same state during shortcut feedback.
+  if (iconFlashRestore === state) return Promise.resolve();
+  cancelIconFlash();
+  return applyIcon(state);
+}
+
+// Shortcut feedback keeps the current shape: filled circle when the proxy
+// is on, ring when it is off. Green (#16a34a) is success. Red (#c62828) is
+// failure. The colored icon
+// shows for ICON_FLASH_MS, then the real on/off icon returns. No badge.
+function flashColoredIcon(tone, proxyEnabled) {
+  cancelIconFlash();
+  const seq = ++iconFlashSeq;
+  const restore = proxyEnabled ? 'on' : 'off';
+  iconFlashRestore = restore;
+  iconFlashTimer = setTimeout(() => {
+    if (seq !== iconFlashSeq) return;
+    iconFlashTimer = null;
+    const back = iconFlashRestore;
+    iconFlashRestore = null;
+    if (back) applyIcon(back);
+  }, ICON_FLASH_MS);
+  return Promise.all([clearBadgeSafe(), applyIcon(`${tone}-${restore}`)]);
 }
 
 function clearBadgeSafe() {
-  if (badgeTimer) {
-    clearTimeout(badgeTimer);
-    badgeTimer = null;
-  }
-  badgeSeq += 1;
   return new Promise((resolve) => {
     if (!chrome.action || typeof chrome.action.setBadgeText !== 'function') {
       resolve();
@@ -129,69 +158,6 @@ function clearBadgeSafe() {
       resolve();
     });
   });
-}
-
-function flashBadge(text, { variant = 'success', proxyEnabled = false } = {}) {
-  if (!chrome.action || typeof chrome.action.setBadgeText !== 'function') {
-    return Promise.resolve();
-  }
-
-  if (badgeTimer) {
-    clearTimeout(badgeTimer);
-    badgeTimer = null;
-  }
-  const seq = ++badgeSeq;
-
-  let bg = '#222222';
-  let fg = '#ffffff';
-  if (variant === 'error') {
-    bg = '#c62828';
-    fg = '#ffffff';
-  } else if (variant === 'muted') {
-    bg = '#76767d';
-    fg = '#ffffff';
-  } else if (proxyEnabled) {
-    bg = '#ffffff';
-    fg = '#111111';
-  }
-
-  const tasks = [];
-  if (typeof chrome.action.setBadgeBackgroundColor === 'function') {
-    tasks.push(
-      new Promise((resolve) => {
-        chrome.action.setBadgeBackgroundColor({ color: bg }, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      })
-    );
-  }
-  if (typeof chrome.action.setBadgeTextColor === 'function') {
-    tasks.push(
-      new Promise((resolve) => {
-        chrome.action.setBadgeTextColor({ color: fg }, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      })
-    );
-  }
-  tasks.push(
-    new Promise((resolve) => {
-      chrome.action.setBadgeText({ text }, () => {
-        void chrome.runtime.lastError;
-        resolve();
-      });
-    })
-  );
-
-  badgeTimer = setTimeout(() => {
-    if (seq !== badgeSeq) return;
-    badgeTimer = null;
-    clearBadgeSafe();
-  }, BADGE_DURATION_MS);
-
-  return Promise.all(tasks);
 }
 
 function queryActiveTab() {
@@ -401,8 +367,6 @@ async function saveConfigInternal(rawConfig) {
     proxyPass: v.config.pass,
     proxyBypass: v.config.bypass
   });
-  await storageRemove(['proxyAddress']);
-
   if (wasActive) {
     const applyRes = await applyProxyInternal(v.config);
     if (!applyRes.ok) {
@@ -546,7 +510,7 @@ if (chrome.commands && chrome.commands.onCommand) {
         if (res && res.ok) {
           await clearBadgeSafe();
         } else {
-          await flashBadge('!', { variant: 'error' });
+          await flashColoredIcon('red', isControlledFixedServers(await proxyGet()));
         }
         return res;
       });
@@ -554,11 +518,9 @@ if (chrome.commands && chrome.commands.onCommand) {
       enqueue(async () => {
         const res = await updateBypassInternal({ mode: 'addOnly' });
         if (!res || !res.ok) {
-          await flashBadge('!', { variant: 'error' });
-        } else if (res.alreadyPresent) {
-          await flashBadge('✓', { variant: 'muted', proxyEnabled: Boolean(res.enabled) });
+          await flashColoredIcon('red', isControlledFixedServers(await proxyGet()));
         } else {
-          await flashBadge('✓', { variant: 'success', proxyEnabled: Boolean(res.enabled) });
+          await flashColoredIcon('green', Boolean(res.enabled));
         }
         return res;
       });
